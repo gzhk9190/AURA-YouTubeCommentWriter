@@ -1,0 +1,96 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "User subscription and token data",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email" },
+        "subscription_tier": { "type": "string", "enum": ["STARTER", "PRO", "ULTIMATE"] },
+        "max_channels": { "type": "integer" },
+        "total_tokens": { "type": "integer" },
+        "used_tokens": { "type": "integer" },
+        "billing_cycle_start": { "type": "string", "format": "date-time" },
+        "persona": {
+          "type": "object",
+          "properties": {
+            "tone": { "type": "string" },
+            "signature": { "type": "string" },
+            "customInstructions": { "type": "string" }
+          }
+        }
+      },
+      "required": ["email", "subscription_tier", "max_channels", "total_tokens", "used_tokens"]
+    },
+    "YouTubeChannel": {
+      "title": "YouTube Channel",
+      "description": "Connected YouTube channels",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "externalId": { "type": "string" },
+        "title": { "type": "string" },
+        "thumbnail": { "type": "string" },
+        "subscriberCount": { "type": "integer" },
+        "connectedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "externalId", "title"]
+    },
+    "CommentLog": {
+      "title": "Comment Log",
+      "description": "AI-generated replies and interaction status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "videoId": { "type": "string" },
+        "commentThreadId": { "type": "string" },
+        "videoTitle": { "type": "string" },
+        "videoDescription": { "type": "string" },
+        "videoTranscript": { "type": "string" },
+        "authorDisplayName": { "type": "string" },
+        "authorProfileImageUrl": { "type": "string" },
+        "originalComment": { "type": "string" },
+        "aiReply": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "posted", "rejected", "generated"] },
+        "sentiment": { "type": "string", "enum": ["positive", "neutral", "negative"] },
+        "category": { "type": "string", "enum": ["question", "praise", "criticism", "spam", "other"] },
+        "tokensUsed": { "type": "integer" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "channelId", "status", "tokensUsed", "timestamp"]
+    },
+    "OAuthToken": {
+      "title": "OAuth Token",
+      "description": "Secure storage for YouTube API refresh tokens",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "externalId": { "type": "string" },
+        "accessToken": { "type": "string" },
+        "refreshToken": { "type": "string" },
+        "expiryDate": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "externalId", "refreshToken"]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private user subscription data"
+    },
+    "/channels/{channelId}": {
+      "schema": "YouTubeChannel",
+      "description": "YouTube channels linked to user profiles"
+    },
+    "/comment_logs/{logId}": {
+      "schema": "CommentLog",
+      "description": "History of AI comment generations"
+    },
+    "/tokens/{tokenId}": {
+      "schema": "OAuthToken",
+      "description": "Encrypted user access/refresh tokens"
+    }
+  }
+}

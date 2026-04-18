@@ -17,23 +17,6 @@ interface ChannelsProps {
 export function Channels({ channels }: ChannelsProps) {
   const [connecting, setConnecting] = useState(false);
 
-  useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      // Validate origin
-      const origin = event.origin;
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost')) {
-        return;
-      }
-      
-      if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
-        setConnecting(false);
-        // UI will update automatically via Firestore snapshot in App.tsx
-      }
-    };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, []);
-
   const handleConnect = async () => {
     if (!auth.currentUser) return;
     setConnecting(true);

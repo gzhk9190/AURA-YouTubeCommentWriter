@@ -7,8 +7,9 @@ import { useState } from "react";
 import { UserProfile } from "../../types";
 import { doc, updateDoc } from "firebase/firestore";
 import { db } from "../../lib/firebase";
-import { User, Shield, Zap, Sparkles, Save, CheckCircle2, Coins } from "lucide-react";
+import { User, Shield, Zap, Sparkles, Save, CheckCircle2, Coins, LogOut } from "lucide-react";
 import { motion } from "motion/react";
+import { logout } from "../../lib/firebase";
 
 interface SettingsProps {
   user: UserProfile;
@@ -182,6 +183,16 @@ export function Settings({ user }: SettingsProps) {
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="pt-12 border-t border-white/5 flex justify-center">
+        <button 
+          onClick={() => logout()}
+          className="flex items-center space-x-3 px-8 py-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl font-black uppercase tracking-widest text-[10px] hover:bg-red-500/20 transition-all group"
+        >
+          <LogOut size={16} className="group-hover:rotate-12 transition-transform" />
+          <span>Terminate Operator Session</span>
+        </button>
       </div>
     </div>
   );

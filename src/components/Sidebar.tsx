@@ -3,16 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Home, MessageSquare, PlusCircle, Settings, LogOut, Database } from "lucide-react";
+import { Home, MessageSquare, PlusCircle, Settings, Database } from "lucide-react";
 import { motion } from "motion/react";
-import { logout } from "../lib/firebase";
+
+import { UserProfile } from "../types";
 
 interface SidebarProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
+  user: UserProfile | null;
 }
 
-export function Sidebar({ activeTab, setActiveTab }: SidebarProps) {
+export function Sidebar({ activeTab, setActiveTab, user }: SidebarProps) {
   const menuItems = [
     { id: "dashboard", icon: Home, label: "Dashboard" },
     { id: "comments", icon: MessageSquare, label: "Comments" },
@@ -55,13 +57,30 @@ export function Sidebar({ activeTab, setActiveTab }: SidebarProps) {
       </nav>
 
       <div className="p-6 border-t border-white/5 bg-white/[0.01]">
-        <button 
-          onClick={() => logout()}
-          className="flex items-center space-x-3 text-gray-600 hover:text-red-400 transition-colors w-full group"
-        >
-          <LogOut size={16} className="group-hover:rotate-12 transition-transform" />
-          <span className="text-[10px] font-mono uppercase tracking-widest font-bold">Terminate Session</span>
-        </button>
+        {user && (
+          <button 
+            onClick={() => setActiveTab("profile")}
+            className={`w-full flex items-center space-x-4 p-3 rounded-2xl transition-all duration-300 border ${
+              activeTab === "profile" 
+                ? "bg-white/10 border-brand-purple shadow-lg shadow-brand-purple/10" 
+                : "bg-white/[0.02] border-white/5 hover:bg-white/[0.05] hover:border-white/10"
+            }`}
+          >
+            {user.avatarUrl ? (
+              <img src={user.avatarUrl} className="w-10 h-10 rounded-full object-cover shadow-lg shrink-0" referrerPolicy="no-referrer" />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-brand-gradient flex items-center justify-center text-white text-xs font-black shadow-lg shadow-brand-purple/20 shrink-0">
+                {user.displayName ? user.displayName[0].toUpperCase() : user.email.slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 text-left">
+              <p className="text-[11px] font-bold tracking-tight truncate">{user.displayName || user.email}</p>
+              <p className="text-[8px] text-gray-500 font-mono uppercase tracking-widest mt-0.5">
+                {user.subscription.tier} OPERATOR
+              </p>
+            </div>
+          </button>
+        )}
       </div>
     </div>
   );

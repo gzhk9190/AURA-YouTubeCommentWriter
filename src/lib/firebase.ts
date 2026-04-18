@@ -10,24 +10,12 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 // Initialize Firebase SDK
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// If databaseId is "(default)", pass undefined to getFirestore for better compatibility
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId === "(default)" ? undefined : firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
-// Connection Test
-async function testConnection() {
-  try {
-    // Attempting to fetch a non-existent doc just to test connectivity
-    await getDocFromServer(doc(db, 'system', 'ping'));
-    console.log("Firebase connection established.");
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error("Firebase connection error: The client is offline or config is invalid.");
-    }
-  }
-}
-
-testConnection();
+// Connection Test removed to prevent potential environment hangs during initial load
 
 // Auth Helpers
 export const loginWithGoogle = () => signInWithPopup(auth, googleProvider);

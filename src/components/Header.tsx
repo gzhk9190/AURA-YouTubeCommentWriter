@@ -4,15 +4,13 @@
  */
 
 import { UserProfile } from "../types";
-import { Coins, Zap } from "lucide-react";
+import { Coins, Zap, Flame } from "lucide-react";
 
 interface HeaderProps {
   user: UserProfile;
 }
 
 export function Header({ user }: HeaderProps) {
-  const daysToRenewal = Math.ceil((new Date(user.subscription.renewalDate).getTime() - new Date().getTime()) / (1000 * 3600 * 24));
-
   return (
     <header className="h-20 bg-bg-dark border-b border-white/5 flex items-center justify-between px-8">
       <div className="flex items-center space-x-4">
@@ -28,12 +26,9 @@ export function Header({ user }: HeaderProps) {
       </div>
 
       <div className="flex items-center space-x-6">
-        <div className="text-right">
-          <p className="text-xs font-bold tracking-tight">{user.email}</p>
-          <p className="text-[9px] text-gray-500 font-mono uppercase tracking-widest">RENEWAL: {daysToRenewal}D</p>
-        </div>
-        <div className="w-10 h-10 rounded-full bg-brand-gradient flex items-center justify-center text-white text-xs font-black shadow-lg shadow-brand-purple/20">
-          {user.email.slice(0, 2).toUpperCase()}
+        <div className="flex items-center space-x-2 border border-brand-purple/20 px-4 py-1.5 rounded-full bg-brand-purple/5 shadow-lg shadow-brand-purple/5">
+           <Flame size={14} className="text-brand-purple fill-brand-purple/20 animate-pulse" />
+           <span className="text-[10px] text-brand-purple font-black uppercase tracking-[0.2em]">{user.streak} DAY STREAK</span>
         </div>
       </div>
     </header>

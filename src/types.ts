@@ -11,12 +11,17 @@ export interface UserSubscription {
   totalTokens: number;
   usedTokens: number;
   renewalDate: string; // ISO string
+  billingInterval: 'MONTHLY' | 'YEARLY';
 }
 
 export interface UserProfile {
   id: string;
   email: string;
+  displayName?: string;
+  avatarUrl?: string;
   subscription: UserSubscription;
+  streak: number;
+  lastActiveDate: string; // ISO string
   persona?: {
     tone: string;
     signature: string;

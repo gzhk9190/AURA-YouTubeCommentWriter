@@ -14,7 +14,10 @@ export const MOCK_USER: UserProfile = {
     totalTokens: 500,
     usedTokens: 142,
     renewalDate: "2026-05-10T10:00:00Z",
+    billingInterval: "MONTHLY",
   },
+  streak: 7,
+  lastActiveDate: "2026-04-17",
 };
 
 export const MOCK_CHANNELS: YouTubeChannel[] = [

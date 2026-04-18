@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { useState } from "react";
 import { motion } from "motion/react";
 import { YouTubeChannel, YouTubeComment } from "../../types";
-import { AlertCircle, CheckCircle2, Clock, PlayCircle, Activity, Heart, ThumbsDown, MessageSquare, Zap } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, PlayCircle, Activity, Heart, ThumbsDown, MessageSquare, Zap, Loader2 } from "lucide-react";
 import { auth } from "../../lib/firebase";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 
@@ -15,6 +16,7 @@ interface DashboardHomeProps {
 }
 
 export function DashboardHome({ channels, comments }: DashboardHomeProps) {
+  const [syncing, setSyncing] = useState(false);
   const pendingCount = comments.filter(c => c.replyStatus === 'PENDING').length;
   const postedCount = comments.filter(c => c.replyStatus === 'POSTED' || c.replyStatus === 'APPROVED').length;
 
@@ -31,7 +33,8 @@ export function DashboardHome({ channels, comments }: DashboardHomeProps) {
   })).sort((a, b) => b.count - a.count);
 
   const handleSync = async () => {
-    if (!auth.currentUser) return;
+    if (!auth.currentUser || syncing) return;
+    setSyncing(true);
     try {
       await fetch('/api/sync/comments', {
         method: 'POST',
@@ -40,6 +43,8 @@ export function DashboardHome({ channels, comments }: DashboardHomeProps) {
       });
     } catch (e) {
       console.error(e);
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -52,9 +57,11 @@ export function DashboardHome({ channels, comments }: DashboardHomeProps) {
         </div>
         <button 
           onClick={handleSync}
-          className="px-8 py-4 bg-white text-black rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-brand-purple hover:text-white transition-all shadow-xl"
+          disabled={syncing}
+          className="px-8 py-4 bg-white text-black rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-brand-purple hover:text-white transition-all shadow-xl disabled:opacity-50 flex items-center space-x-2"
         >
-          Neural Sync
+          {syncing && <Loader2 size={14} className="animate-spin" />}
+          <span>{syncing ? "Syncing Grid..." : "Neural Sync"}</span>
         </button>
       </div>
 

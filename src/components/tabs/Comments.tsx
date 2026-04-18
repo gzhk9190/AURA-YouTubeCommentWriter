@@ -6,7 +6,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { YouTubeComment } from "../../types";
-import { generateCommentReply } from "../../lib/gemini";
 import { auth, db } from "../../lib/firebase";
 import { 
   collection, 
@@ -16,7 +15,7 @@ import {
   Timestamp, 
   serverTimestamp 
 } from "firebase/firestore";
-import { Sparkles, Send, CheckCircle2, RotateCcw, Database, Zap, Edit2, XCircle, Save, Trash2 } from "lucide-react";
+import { Sparkles, Send, CheckCircle2, RotateCcw, Zap, Edit2, XCircle, Save, Trash2 } from "lucide-react";
 
 interface CommentsProps {
   initialComments: YouTubeComment[];
@@ -31,8 +30,25 @@ interface CommentsProps {
 export function Comments({ initialComments: comments, onUpdateTokens, persona }: CommentsProps) {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [purging, setPurging] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [tempReply, setTempReply] = useState("");
+
+  const handlePurge = async () => {
+    if (!auth.currentUser || !window.confirm("This will permanently remove all intercepted comments. Continue?")) return;
+    setPurging(true);
+    try {
+      await fetch('/api/comments/purge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: auth.currentUser.uid })
+      });
+    } catch (error) {
+      console.error('Failed to purge:', error);
+    } finally {
+      setPurging(false);
+    }
+  };
 
   const handleSync = async () => {
     if (!auth.currentUser) return;
@@ -58,14 +74,22 @@ export function Comments({ initialComments: comments, onUpdateTokens, persona }:
     setLoadingId(comment.id);
     
     try {
-      const reply = await generateCommentReply({
-        commentText: comment.textDisplay,
-        authorName: comment.authorDisplayName,
-        videoTitle: comment.videoTitle,
-        videoDescription: comment.videoDescription,
-        videoTranscript: comment.videoTranscript,
-        persona: persona
+      const response = await fetch('/api/generate/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          commentText: comment.textDisplay,
+          authorName: comment.authorDisplayName,
+          videoTitle: comment.videoTitle,
+          videoDescription: comment.videoDescription,
+          videoTranscript: comment.videoTranscript,
+          persona: persona
+        })
       });
+
+      if (!response.ok) throw new Error('Generation failed');
+      const data = await response.json();
+      const reply = data.reply;
       
       const logRef = doc(db, 'comment_logs', comment.id);
       await updateDoc(logRef, {
@@ -127,44 +151,6 @@ export function Comments({ initialComments: comments, onUpdateTokens, persona }:
     }
   };
 
-  const seedMockData = async () => {
-    if (!auth.currentUser) return;
-    const mockLogs = [
-      {
-        userId: auth.currentUser.uid,
-        channelId: "chan_example_1",
-        videoId: "vid_1",
-        videoTitle: "How to build a SaaS in 2026",
-        authorDisplayName: "John Doe",
-        authorProfileImageUrl: "https://picsum.photos/seed/user1/40/40",
-        originalComment: "This is exactly what I needed! Do you think Supabase is better than Firebase for this?",
-        status: "pending",
-        sentiment: "positive",
-        category: "question",
-        tokensUsed: 1,
-        timestamp: Timestamp.now()
-      },
-      {
-        userId: auth.currentUser.uid,
-        channelId: "chan_example_2",
-        videoId: "vid_2",
-        videoTitle: "Tech Trends 2026",
-        authorDisplayName: "Sarah Smith",
-        authorProfileImageUrl: "https://picsum.photos/seed/user2/40/40",
-        originalComment: "Great video! Can you do a deep dive on AI agents?",
-        status: "pending",
-        sentiment: "positive",
-        category: "praise",
-        tokensUsed: 1,
-        timestamp: Timestamp.now()
-      }
-    ];
-
-    for (const log of mockLogs) {
-      await addDoc(collection(db, 'comment_logs'), log);
-    }
-  };
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between mb-12">
@@ -173,6 +159,15 @@ export function Comments({ initialComments: comments, onUpdateTokens, persona }:
           <p className="text-sm text-gray-500 font-mono uppercase tracking-widest mt-1">Live Architectural Stream</p>
         </div>
         <div className="flex items-center space-x-3">
+          <button 
+            onClick={handlePurge}
+            disabled={purging}
+            className="flex items-center space-x-2 bg-red-500/10 border border-red-500/20 px-4 py-2 rounded-xl text-[10px] font-bold text-red-400 hover:bg-red-500/20 transition-colors uppercase tracking-widest disabled:opacity-50"
+          >
+            <Trash2 size={14} />
+            <span>{purging ? "Purging..." : "Purge Feed"}</span>
+          </button>
+
           <button 
             onClick={handleSync}
             disabled={syncing}
@@ -187,15 +182,7 @@ export function Comments({ initialComments: comments, onUpdateTokens, persona }:
             )}
             <span>{syncing ? "Synching..." : "Inbound Sync"}</span>
           </button>
-          {comments.length === 0 && (
-            <button 
-              onClick={seedMockData}
-              className="flex items-center space-x-2 bg-white/5 border border-white/10 px-4 py-2 rounded-xl text-[10px] font-bold text-gray-400 hover:bg-white/10 transition-colors uppercase tracking-widest"
-            >
-              <Database size={14} />
-              <span>Bootstrap Stream</span>
-            </button>
-          )}
+          
           <div className="flex items-center space-x-2 border-brand-gradient px-4 py-2 rounded-xl text-xs font-bold shadow-lg shadow-brand-purple/10">
             <Sparkles size={16} className="text-brand-pink fill-brand-pink/20" />
             <span className="text-gradient">AUTOPILOT: ARMED</span>
@@ -207,7 +194,13 @@ export function Comments({ initialComments: comments, onUpdateTokens, persona }:
         {comments.length === 0 && (
           <div className="py-32 text-center border-2 border-dashed border-white/5 bg-white/[0.01] rounded-[40px] text-gray-500">
             <p className="text-lg font-bold mb-1">Waiting for transmission...</p>
-            <p className="text-xs font-mono uppercase tracking-[0.2em] opacity-40">Zero channels linked to portal</p>
+            <p className="text-xs font-mono uppercase tracking-[0.2em] opacity-40">Zero channels linked or sync required</p>
+            <button 
+              onClick={handleSync}
+              className="mt-6 px-6 py-3 bg-brand-gradient text-white text-[10px] font-black uppercase tracking-widest rounded-xl"
+            >
+              Initial Neural Sync
+            </button>
           </div>
         )}
         {comments.map((comment) => (

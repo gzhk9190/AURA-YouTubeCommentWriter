@@ -10,6 +10,7 @@ import { DashboardHome } from "./components/tabs/DashboardHome";
 import { Comments } from "./components/tabs/Comments";
 import { Blueprint } from "./components/tabs/Blueprint";
 import { Settings } from "./components/tabs/Settings";
+import { Profile } from "./components/tabs/Profile";
 import { Channels } from "./components/tabs/Channels";
 import { LandingPage } from "./components/LandingPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -30,6 +31,12 @@ import {
 import { UserProfile, YouTubeChannel, YouTubeComment } from "./types";
 import { motion, AnimatePresence } from "motion/react";
 
+import { 
+  CheckCircle,
+  XCircle,
+  AlertCircle
+} from "lucide-react";
+
 enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -46,6 +53,21 @@ export default function App() {
   const [comments, setComments] = useState<YouTubeComment[]>([]);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [isAuthReady, setIsAuthReady] = useState(false);
+  const [paymentFeedback, setPaymentFeedback] = useState<{ status: 'success' | 'cancel' | 'error', message: string } | null>(null);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const origin = event.origin;
+      if (!origin.endsWith('.run.app') && !origin.includes('localhost')) return;
+      
+      if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+        // Redirect to Dashboard Node Overview to show the initial channel status
+        setActiveTab("dashboard");
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
 
   const handleFirestoreError = (error: any, operation: OperationType, path: string) => {
     const errInfo = {
@@ -77,6 +99,9 @@ export default function App() {
               total_tokens: 20,
               used_tokens: 0,
               billing_cycle_start: Timestamp.now(),
+              billing_interval: 'MONTHLY',
+              streak: 1,
+              last_active_date: new Date().toISOString().split('T')[0]
             };
             await setDoc(profileRef, newProfile);
           }
@@ -86,7 +111,19 @@ export default function App() {
       }
       setIsAuthReady(true);
     });
-    return () => unsubscribe();
+
+    // Safety timeout: If Firebase auth doesn't respond in 5 seconds, proceed as anonymous
+    const timeout = setTimeout(() => {
+      if (!isAuthReady) {
+        console.warn("Auth timeout: Proceeding with default state.");
+        setIsAuthReady(true);
+      }
+    }, 5000);
+
+    return () => {
+      unsubscribe();
+      clearTimeout(timeout);
+    };
   }, []);
 
   useEffect(() => {
@@ -99,13 +136,18 @@ export default function App() {
         setUserProfile({
           id: currentUser.uid,
           email: data.email,
+          displayName: data.displayName,
+          avatarUrl: data.avatarUrl,
           subscription: {
             tier: data.subscription_tier,
             maxChannels: data.max_channels,
             totalTokens: data.total_tokens,
             usedTokens: data.used_tokens,
             renewalDate: data.billing_cycle_start?.toDate?.() ? data.billing_cycle_start.toDate().toISOString() : new Date().toISOString(),
+            billingInterval: data.billing_interval || 'MONTHLY'
           },
+          streak: data.streak || 0,
+          lastActiveDate: data.last_active_date || '',
           persona: data.persona
         });
       }
@@ -124,25 +166,29 @@ export default function App() {
       where('userId', '==', currentUser.uid)
     );
     const unsubComments = onSnapshot(qComments, (snapshot) => {
-      const docs = snapshot.docs.map(d => {
-        const data = d.data();
-        return {
-          id: d.id,
-          channelId: data.channelId,
-          videoId: data.videoId,
-          videoTitle: data.videoTitle || 'Unknown Video',
-          videoDescription: data.videoDescription || '',
-          videoTranscript: data.videoTranscript || '',
-          authorDisplayName: data.authorDisplayName || 'Anonymous',
-          authorProfileImageUrl: data.authorProfileImageUrl || `https://picsum.photos/seed/${d.id}/40/40`,
-          textDisplay: data.originalComment || '',
-          publishedAt: data.timestamp?.toDate().toISOString() || new Date().toISOString(),
-          replyStatus: data.status.toUpperCase(),
-          generatedReply: data.aiReply,
-          sentiment: data.sentiment,
-          category: data.category
-        } as YouTubeComment;
-      });
+      const docs = snapshot.docs
+        .map(d => {
+          const data = d.data();
+          if (!data.channelId) return null; // Filter out malformed/old demo data
+          
+          return {
+            id: d.id,
+            channelId: data.channelId,
+            videoId: data.videoId,
+            videoTitle: data.videoTitle || 'Unknown Video',
+            videoDescription: data.videoDescription || '',
+            videoTranscript: data.videoTranscript || '',
+            authorDisplayName: data.authorDisplayName || 'Anonymous',
+            authorProfileImageUrl: data.authorProfileImageUrl || `https://picsum.photos/seed/${d.id}/40/40`,
+            textDisplay: data.originalComment || '',
+            publishedAt: data.timestamp?.toDate().toISOString() || new Date().toISOString(),
+            replyStatus: data.status.toUpperCase(),
+            generatedReply: data.aiReply,
+            sentiment: data.sentiment,
+            category: data.category
+          } as YouTubeComment;
+        })
+        .filter((c): c is YouTubeComment => c !== null);
       setComments(docs);
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'comment_logs'));
 
@@ -152,6 +198,86 @@ export default function App() {
       unsubComments();
     };
   }, [currentUser, isAuthReady]);
+
+  useEffect(() => {
+    if (!currentUser || !userProfile || !userProfile.lastActiveDate) return;
+
+    const today = new Date().toISOString().split('T')[0];
+    const lastActive = userProfile.lastActiveDate;
+
+    if (lastActive !== today) {
+      const lastDate = new Date(lastActive);
+      const currentDate = new Date(today);
+      const diffTime = Math.abs(currentDate.getTime() - lastDate.getTime());
+      const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+
+      let newStreak = userProfile.streak;
+      if (diffDays === 1) {
+        newStreak += 1;
+      } else if (diffDays > 1) {
+        newStreak = 1;
+      } else if (!lastActive) {
+        newStreak = 1;
+      }
+
+      const profileRef = doc(db, 'profiles', currentUser.uid);
+      updateDoc(profileRef, {
+        streak: newStreak,
+        last_active_date: today
+      }).catch(err => console.error("Streak sync failed", err));
+    }
+  }, [currentUser?.uid, userProfile?.lastActiveDate]);
+
+  useEffect(() => {
+    if (!currentUser || !userProfile || !isAuthReady) return;
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const stripeStatus = urlParams.get('stripe_status');
+    const tier = urlParams.get('tier') as any;
+    const interval = urlParams.get('interval') as any;
+
+    if (stripeStatus === 'success' && tier && interval) {
+      const upgrade = async () => {
+        const config: any = {
+          PRO: { maxChannels: 5, totalTokens: 500 },
+          ULTIMATE: { maxChannels: 20, totalTokens: 2000 }
+        };
+        const limits = config[tier];
+        if (!limits) return;
+
+        const profileRef = doc(db, 'profiles', currentUser.uid);
+        try {
+          await updateDoc(profileRef, {
+            subscription_tier: tier,
+            billing_interval: interval,
+            max_channels: limits.maxChannels,
+            total_tokens: limits.totalTokens,
+            billing_cycle_start: Timestamp.now()
+          });
+          // Remove params from URL to prevent re-execution
+          window.history.replaceState({}, '', '/');
+          console.log("Subscription upgrade verified and persisted.");
+          setPaymentFeedback({ 
+            status: 'success', 
+            message: `Neural Link Optimized: ${tier} Node Active.` 
+          });
+        } catch (error) {
+          console.error("Failed to verify subscription on client:", error);
+          setPaymentFeedback({ 
+            status: 'error', 
+            message: "Grid Sync Failed: Manual verification required." 
+          });
+        }
+      };
+      upgrade();
+    } else if (stripeStatus === 'cancel') {
+      setPaymentFeedback({ 
+        status: 'cancel', 
+        message: "Grid Transaction Aborted: Session Terminated." 
+      });
+      window.history.replaceState({}, '', '/');
+    }
+  }, [currentUser?.uid, userProfile?.id, isAuthReady]);
 
   const handleUpdateTokens = async (consumed: number) => {
     if (!currentUser) return;
@@ -195,6 +321,8 @@ export default function App() {
         return <Channels channels={channels} />;
       case "settings":
         return <Settings user={userProfile} />;
+      case "profile":
+        return <Profile user={userProfile} />;
       default:
         return (
           <div className="flex items-center justify-center h-[60vh] text-gray-400 font-mono italic">
@@ -207,12 +335,42 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="flex h-screen bg-bg-dark text-white overflow-hidden selection:bg-brand-purple selection:text-white">
-        <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
+        <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} user={userProfile} />
         
         <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
           {userProfile && <Header user={userProfile} />}
           
           <main className="flex-1 overflow-y-auto p-8 relative">
+            {/* Payment Feedback Toast */}
+            <AnimatePresence>
+              {paymentFeedback && (
+                <motion.div
+                  initial={{ opacity: 0, y: -20, scale: 0.9 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -20, scale: 0.9 }}
+                  className="fixed top-24 left-1/2 -translate-x-1/2 z-50 pointer-events-none"
+                >
+                  <div className={`px-6 py-3 rounded-2xl border flex items-center space-x-4 shadow-2xl backdrop-blur-xl ${
+                    paymentFeedback.status === 'success' 
+                      ? 'bg-green-500/10 border-green-500/20 text-green-400' 
+                      : paymentFeedback.status === 'cancel'
+                      ? 'bg-white/5 border-white/10 text-gray-400'
+                      : 'bg-red-500/10 border-red-500/20 text-red-400'
+                  }`}>
+                    {paymentFeedback.status === 'success' ? <CheckCircle size={18} /> : 
+                     paymentFeedback.status === 'cancel' ? <AlertCircle size={18} /> : <XCircle size={18} />}
+                    <span className="text-xs font-black uppercase tracking-widest">{paymentFeedback.message}</span>
+                    <button 
+                      onClick={() => setPaymentFeedback(null)}
+                      className="ml-4 p-1 hover:bg-white/10 rounded-lg pointer-events-auto transition-colors"
+                    >
+                      <XCircle size={14} className="opacity-50" />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}

@@ -10,46 +10,59 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { google } from "googleapis";
 import cookieParser from "cookie-parser";
-import admin from "firebase-admin";
-import { getFirestore } from "firebase-admin/firestore";
+import { initializeApp, getApp, getApps, App } from "firebase-admin/app";
+import { getFirestore, FieldValue, Firestore } from "firebase-admin/firestore";
 import fs from 'fs';
 import { GoogleGenAI } from "@google/genai";
+import Stripe from "stripe";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Initialize Firebase Admin for server-side use
-let _db: admin.firestore.Firestore | null = null;
+let adminApp: App | null = null;
+let adminDb: Firestore | null = null;
 
-async function getDb(): Promise<admin.firestore.Firestore> {
-  if (_db) return _db;
-  
+async function getAdminDb() {
+  if (adminDb && adminApp) return adminDb;
+
   const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
   if (!fs.existsSync(configPath)) {
-    throw new Error("Firebase configuration file missing.");
+    throw new Error("Firebase configuration file missing (firebase-applet-config.json).");
   }
+  
   const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const projectId = firebaseConfig.projectId;
+  const databaseId = firebaseConfig.firestoreDatabaseId;
 
-  if (admin.apps.length === 0) {
-    console.log("Initializing Firebase Admin with Google Application Default Credentials...");
-    admin.initializeApp({
-      projectId: firebaseConfig.projectId
-    });
+  // Set project ID for the environment if missing
+  if (!process.env.GOOGLE_CLOUD_PROJECT) {
+    process.env.GOOGLE_CLOUD_PROJECT = projectId;
   }
 
-  const databaseId = firebaseConfig.firestoreDatabaseId;
-  console.log(`Accessing Firestore instances: ${databaseId || '(default)'}`);
-  _db = databaseId ? getFirestore(databaseId) : getFirestore();
-  return _db;
+  console.log(`[Firebase Admin] Initializing for Project: ${projectId}, Database: ${databaseId}`);
+
+  if (getApps().length === 0) {
+    adminApp = initializeApp({
+      projectId: projectId
+    });
+  } else {
+    adminApp = getApp();
+  }
+
+  // Explicitly target the correct database
+  adminDb = getFirestore(adminApp!, databaseId === "(default)" ? undefined : databaseId);
+  
+  return adminDb;
 }
 
 async function initFirebase() {
   try {
-    console.log("Starting Firebase synchronization...");
-    await getDb();
-    console.log("Firebase Infrastructure Verified.");
-  } catch (error) {
-    console.error("Firebase Handshake Warning:", error);
+    console.log("[Firebase Admin] Starting Connectivity Check...");
+    await getAdminDb();
+    console.log("[Firebase Admin] Infrastructure Verified.");
+  } catch (error: any) {
+    console.error("[Firebase Admin] Initialization Failure:", error.message);
   }
 }
 
@@ -64,10 +77,9 @@ async function startServer() {
   
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`AURA Infrastructure active at http://localhost:${PORT}`);
+    // Non-blocking Firebase init
+    initFirebase().catch(err => console.error("Firebase init background error:", err));
   });
-
-  // Await Firebase init now that port is bound
-  await initFirebase();
 
   try {
     app.get("/api/health", (req, res) => {
@@ -90,6 +102,80 @@ async function startServer() {
   );
 
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+
+  // Lazy initialize Stripe
+  let stripeClient: Stripe | null = null;
+  function getStripe() {
+    if (!stripeClient) {
+      const key = process.env.STRIPE_SECRET_KEY;
+      if (!key) throw new Error("STRIPE_SECRET_KEY missing from system env.");
+      stripeClient = new Stripe(key);
+    }
+    return stripeClient;
+  }
+
+  // API Route: Create Stripe Checkout Session
+  app.post("/api/stripe/create-checkout-session", async (req, res) => {
+    const { userId, tier, interval } = req.body;
+    
+    if (!userId || !tier || !interval) {
+      return res.status(400).json({ error: "Missing required fields: userId, tier, interval" });
+    }
+
+    try {
+      const stripe = getStripe();
+      
+      // Map tiers to prices (Mocking for testing - in production use Stripe Price IDs)
+      // For demo/testing, we'll create a simple one-time payment or flexible session
+      const priceMap: any = {
+        PRO: {
+          MONTHLY: { amount: 2400, name: "AURA Pro Node (Monthly)" },
+          YEARLY: { amount: 24000, name: "AURA Pro Node (Yearly)" }
+        },
+        ULTIMATE: {
+          MONTHLY: { amount: 5900, name: "AURA Ultimate Node (Monthly)" },
+          YEARLY: { amount: 59000, name: "AURA Ultimate Node (Yearly)" }
+        }
+      };
+
+      const selected = priceMap[tier]?.[interval];
+      if (!selected) return res.status(400).json({ error: "Invalid tier or interval." });
+
+      const session = await stripe.checkout.sessions.create({
+        payment_method_types: ['card'],
+        line_items: [{
+          price_data: {
+            currency: 'usd',
+            product_data: {
+              name: selected.name,
+              description: `Neural upgrade for operator ${userId}`,
+            },
+            unit_amount: selected.amount,
+          },
+          quantity: 1,
+        }],
+        mode: 'payment', // Mode should be 'subscription' for real recurring, but 'payment' is easier for testing session flow
+        success_url: `${APP_URL}/?stripe_status=success&tier=${tier}&interval=${interval}`,
+        cancel_url: `${APP_URL}/?stripe_status=cancel`,
+        client_reference_id: userId,
+        metadata: {
+          userId,
+          tier,
+          interval
+        }
+      });
+
+      res.json({ url: session.url });
+    } catch (error: any) {
+      console.error("Stripe Session Error:", error);
+      res.status(500).json({ error: error.message || "Failed to initiate grid transaction." });
+    }
+  });
+
+  // API Route: Check Stripe Status
+  app.get("/api/stripe/status", (req, res) => {
+    res.json({ online: !!process.env.STRIPE_SECRET_KEY });
+  });
 
   const YOUTUBE_SCOPES = [
     'https://www.googleapis.com/auth/youtube.readonly',
@@ -122,15 +208,15 @@ async function startServer() {
 
   // Helper to get authenticated YouTube client
   async function getYouTubeClient(userId: string, externalId: string) {
-    const db = await getDb();
-    const tokensRef = db.collection("tokens");
-    const tokenSnap = await tokensRef
+    const db = await getAdminDb();
+    const tokenSnap = await db.collection("tokens")
       .where("userId", "==", userId)
       .where("externalId", "==", externalId)
       .get();
 
     if (tokenSnap.empty) throw new Error("No tokens found for this channel.");
-    const tokenData = tokenSnap.docs[0].data();
+    const tokenDoc = tokenSnap.docs[0];
+    const tokenData = tokenDoc.data();
 
     const client = new google.auth.OAuth2(
       process.env.GOOGLE_CLIENT_ID,
@@ -152,15 +238,192 @@ async function startServer() {
       const updateData: any = {
         accessToken: credentials.access_token,
         expiryDate: credentials.expiry_date,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        updatedAt: FieldValue.serverTimestamp()
       };
       if (credentials.refresh_token) updateData.refreshToken = credentials.refresh_token;
 
-      await tokensRef.doc(tokenSnap.docs[0].id).update(updateData);
+      await tokenDoc.ref.update(updateData);
       client.setCredentials(credentials);
     }
 
     return google.youtube({ version: 'v3', auth: client });
+  }
+
+  // Helper to generate AI reply (Server-side to protect API key)
+  async function generateAIAnalysis(commentText: string) {
+    const analysisPrompt = `
+      Analyze the following YouTube comment and categorize it.
+      Comment: "${commentText}"
+      
+      Return JSON with fields:
+      - sentiment: "positive" | "neutral" | "negative"
+      - category: "question" | "praise" | "criticism" | "spam" | "other"
+    `;
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: analysisPrompt,
+      config: {
+         responseMimeType: "application/json"
+      }
+    });
+    return JSON.parse(response.text);
+  }
+
+  // API Route: Generate AI Reply
+  app.post("/api/generate/reply", async (req, res) => {
+    const { commentText, authorName, videoTitle, videoDescription, videoTranscript, persona } = req.body;
+    
+    const systemInstruction = `
+      You are AUTH, an advanced YouTube Relationship Assistant.
+      Your goal is to write a human-like, contextual, and witty reply to a YouTube comment.
+      
+      IDENTITY DIRECTIVES:
+      - TONE: ${persona?.tone || "Witty, Supportive, Strategic"}
+      - CUSTOM INSTRUCTIONS: ${persona?.customInstructions || "None"}
+      - SIGNATURE: ${persona?.signature || ""}
+      
+      TONE GUIDELINES:
+      - Sound like a real person, not a generic robot.
+      - Be concise but engaging.
+      - Encourage further conversation or community feeling.
+      
+      RESPONSE FORMAT:
+      - Return ONLY the reply text. Do not include quotes or labels.
+      ${persona?.signature ? `- End the reply with this exact signature: ${persona.signature}` : ""}
+    `;
+
+    const contextPrompt = `
+      CONTEXT:
+      - Video Title: "${videoTitle}"
+      - Video Description: "${videoDescription || 'N/A'}"
+      - Video Transcript (Excerpt): "${videoTranscript || 'N/A'}"
+      - Commenter: "${authorName}"
+      - Comment: "${commentText}"
+      
+      Please synthesize a reply based on the video context and the user's personality traits.
+    `;
+
+    try {
+      const response = await ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: contextPrompt,
+        config: {
+          systemInstruction: systemInstruction,
+        }
+      });
+
+      res.json({ reply: response.text || "I'm sorry, I couldn't generate a reply right now." });
+    } catch (error) {
+      console.error("Gemini Error:", error);
+      res.status(500).json({ error: "Error generating reply." });
+    }
+  });
+
+  // Helper: Sync comments for a specific channel
+  async function syncCommentsForChannel(userId: string, channelData: any) {
+    console.log(`[syncCommentsForChannel] Starting for channel ${channelData.externalId}`);
+    const db = await getAdminDb();
+    
+    // Get tokens for this channel
+    console.log(`[syncCommentsForChannel] Fetching tokens for channel ${channelData.externalId}`);
+    const tokenSnap = await db.collection("tokens")
+      .where("userId", "==", userId)
+      .where("externalId", "==", channelData.externalId)
+      .get();
+
+    if (tokenSnap.empty) {
+      console.log(`[syncCommentsForChannel] No tokens found for channel ${channelData.externalId}`);
+      return 0;
+    }
+    const tokenData = tokenSnap.docs[0].data();
+    
+    // Setup OAuth client
+    const client = new google.auth.OAuth2(
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_SECRET
+    );
+    client.setCredentials({
+      access_token: tokenData.accessToken,
+      refresh_token: tokenData.refreshToken,
+      expiry_date: tokenData.expiryDate
+    });
+
+    const youtube = google.youtube({ version: 'v3', auth: client });
+
+    // Fetch recent comments
+    console.log(`[syncCommentsForChannel] Fetching YouTube comments for ${channelData.externalId}`);
+    const commentsResponse = await youtube.commentThreads.list({
+      part: ['snippet'],
+      allThreadsRelatedToChannelId: channelData.externalId,
+      maxResults: 40, // High capacity for real data
+      order: 'time'
+    });
+
+    const threads = commentsResponse.data.items || [];
+    console.log(`[syncCommentsForChannel] Found ${threads.length} threads on YouTube.`);
+    
+    const videoIds = Array.from(new Set(threads.map(t => t.snippet?.videoId).filter(Boolean)));
+    const videoMetadata: Record<string, { title: string, description: string }> = {};
+
+    if (videoIds.length > 0) {
+      console.log(`[syncCommentsForChannel] Fetching metadata for ${videoIds.length} videos.`);
+      const videoResponse = await youtube.videos.list({
+        part: ['snippet'],
+        id: videoIds as string[]
+      });
+      videoResponse.data.items?.forEach(v => {
+        videoMetadata[v.id!] = {
+          title: v.snippet?.title || "Unknown Video",
+          description: v.snippet?.description || ""
+        };
+      });
+    }
+
+    let newlySynced = 0;
+    for (const thread of threads) {
+      const comment = thread.snippet?.topLevelComment?.snippet;
+      const videoId = thread.snippet?.videoId || "";
+      if (!comment) continue;
+
+      const logSnap = await db.collection("comment_logs")
+        .where("commentThreadId", "==", thread.id)
+        .get();
+      
+      if (logSnap.empty) {
+        console.log(`[syncCommentsForChannel] Syncing new comment: ${thread.id}`);
+        let sentiment: 'positive' | 'neutral' | 'negative' = 'neutral';
+        let category: 'question' | 'praise' | 'criticism' | 'spam' | 'other' = 'other';
+
+        try {
+          const analysis = await generateAIAnalysis(comment.textDisplay);
+          sentiment = analysis.sentiment;
+          category = analysis.category;
+        } catch (err) {
+          console.error("Analysis failed:", err);
+        }
+
+        await db.collection("comment_logs").add({
+          userId,
+          channelId: channelData.externalId,
+          videoId: videoId,
+          commentThreadId: thread.id,
+          videoTitle: videoMetadata[videoId]?.title || "Unknown Video",
+          videoDescription: videoMetadata[videoId]?.description || "",
+          videoTranscript: "",
+          authorDisplayName: comment.authorDisplayName,
+          authorProfileImageUrl: comment.authorProfileImageUrl,
+          originalComment: comment.textDisplay,
+          aiReply: "",
+          status: "pending",
+          sentiment,
+          category,
+          tokensUsed: 0,
+          timestamp: FieldValue.serverTimestamp()
+        });
+        newlySynced++;
+      }
+    }
+    return newlySynced;
   }
 
   // API Route: Post Comment Reply
@@ -169,7 +432,7 @@ async function startServer() {
     if (!userId || !logId) return res.status(400).json({ error: "Missing required fields" });
 
     try {
-      const db = await getDb();
+      const db = await getAdminDb();
       const logDoc = await db.collection("comment_logs").doc(logId).get();
       if (!logDoc.exists) return res.status(404).json({ error: "Comment log not found" });
       
@@ -192,11 +455,33 @@ async function startServer() {
         }
       });
 
-      await logDoc.ref.update({ status: 'posted' });
+      await db.collection("comment_logs").doc(logId).update({ status: 'posted' });
       res.json({ success: true });
     } catch (error) {
       console.error("Posting Error:", error);
       res.status(500).json({ error: "Failed to post comment." });
+    }
+  });
+
+  // API Route: Purge Comments
+  app.post("/api/comments/purge", async (req, res) => {
+    const { userId } = req.body;
+    if (!userId) return res.status(400).json({ error: "User ID required" });
+
+    try {
+      const db = await getAdminDb();
+      const logsSnap = await db.collection("comment_logs").where("userId", "==", userId).get();
+      
+      const batch = db.batch();
+      logsSnap.docs.forEach(doc => {
+        batch.delete(doc.ref);
+      });
+      
+      await batch.commit();
+      res.json({ success: true, count: logsSnap.size });
+    } catch (error) {
+      console.error("Purge Error:", error);
+      res.status(500).json({ error: "Failed to purge comments." });
     }
   });
 
@@ -206,138 +491,33 @@ async function startServer() {
     if (!userId) return res.status(400).json({ error: "User ID required" });
 
     try {
-      // 1. Get all connected channels for this user
-      const db = await getDb();
-      const channelsRef = db.collection("channels");
-      const channelsSnap = await channelsRef.where("userId", "==", userId).get();
+      console.log(`[Sync] Starting sync for user: ${userId}`);
+      const db = await getAdminDb();
+      
+      console.log(`[Sync] Fetching channels for user: ${userId}`);
+      const channelsSnap = await db.collection("channels").where("userId", "==", userId).get();
       
       if (channelsSnap.empty) {
+        console.log(`[Sync] No channels found for user: ${userId}`);
         return res.json({ message: "No connected channels found.", count: 0 });
       }
 
+      console.log(`[Sync] Found ${channelsSnap.size} channels. Starting iteration...`);
       let totalSynced = 0;
-
       for (const channelDoc of channelsSnap.docs) {
         const channelData = channelDoc.data();
-        
-        // 2. Get tokens for this channel
-        const db = await getDb();
-        const tokensRef = db.collection("tokens");
-        const tokenSnap = await tokensRef
-          .where("userId", "==", userId)
-          .where("externalId", "==", channelData.externalId)
-          .get();
-
-        if (tokenSnap.empty) continue;
-
-        const tokenData = tokenSnap.docs[0].data();
-        
-        // Setup OAuth client with these credentials
-        const client = new google.auth.OAuth2(
-          process.env.GOOGLE_CLIENT_ID,
-          process.env.GOOGLE_CLIENT_SECRET
-        );
-        client.setCredentials({
-          access_token: tokenData.accessToken,
-          refresh_token: tokenData.refreshToken,
-          expiry_date: tokenData.expiryDate
-        });
-
-        const youtube = google.youtube({ version: 'v3', auth: client });
-
-        // 3. Fetch recent comments
-        // Note: In a real app, you'd fetch video list first, then comments. 
-        // For MVP, we'll use commentThreads.list with allThreadsRelatedToChannelId
-        const commentsResponse = await youtube.commentThreads.list({
-          part: ['snippet'],
-          allThreadsRelatedToChannelId: channelData.externalId,
-          maxResults: 5, // Limit for MVP
-          order: 'time'
-        });
-
-        const threads = commentsResponse.data.items || [];
-        
-        // 4. Batch fetch video details for context
-        const videoIds = Array.from(new Set(threads.map(t => t.snippet?.videoId).filter(Boolean)));
-        const videoMetadata: Record<string, { title: string, description: string }> = {};
-
-        if (videoIds.length > 0) {
-          const videoResponse = await youtube.videos.list({
-            part: ['snippet'],
-            id: videoIds as string[]
-          });
-          videoResponse.data.items?.forEach(v => {
-            videoMetadata[v.id!] = {
-              title: v.snippet?.title || "Unknown Video",
-              description: v.snippet?.description || ""
-            };
-          });
-        }
-        
-        for (const thread of threads) {
-          const comment = thread.snippet?.topLevelComment?.snippet;
-          const videoId = thread.snippet?.videoId || "";
-          if (!comment) continue;
-
-          // Check if we already have this comment
-          const db = await getDb();
-          const logRef = db.collection("comment_logs");
-          const existing = await logRef.where("commentThreadId", "==", thread.id).get();
-          
-          if (existing.empty) {
-            // 5. Intelligent Analysis
-            let sentiment: 'positive' | 'neutral' | 'negative' = 'neutral';
-            let category: 'question' | 'praise' | 'criticism' | 'spam' | 'other' = 'other';
-
-            try {
-              const analysisPrompt = `
-                Analyze the following YouTube comment and categorize it.
-                Comment: "${comment.textDisplay}"
-                
-                Return JSON with fields:
-                - sentiment: "positive" | "neutral" | "negative"
-                - category: "question" | "praise" | "criticism" | "spam" | "other"
-              `;
-              const response = await ai.models.generateContent({
-                model: "gemini-3-flash-preview",
-                contents: analysisPrompt,
-                config: {
-                   responseMimeType: "application/json"
-                }
-              });
-              const analysis = JSON.parse(response.text);
-              sentiment = analysis.sentiment;
-              category = analysis.category;
-            } catch (err) {
-              console.error("Analysis failed for comment:", thread.id, err);
-            }
-
-            await logRef.add({
-              userId,
-              channelId: channelData.externalId,
-              videoId: videoId,
-              commentThreadId: thread.id,
-              videoTitle: videoMetadata[videoId]?.title || "Unknown Video",
-              videoDescription: videoMetadata[videoId]?.description || "",
-              videoTranscript: "", // Standard YouTube API doesn't provide easy transcript access
-              authorDisplayName: comment.authorDisplayName,
-              authorProfileImageUrl: comment.authorProfileImageUrl,
-              originalComment: comment.textDisplay,
-              aiReply: "",
-              status: "pending",
-              sentiment,
-              category,
-              tokensUsed: 0,
-              timestamp: admin.firestore.FieldValue.serverTimestamp()
-            });
-            totalSynced++;
-          }
-        }
+        console.log(`[Sync] Processing channel: ${channelData.title} (${channelData.externalId})`);
+        const synced = await syncCommentsForChannel(userId, channelData);
+        totalSynced += synced;
+        console.log(`[Sync] Synced ${synced} comments for channel ${channelData.externalId}`);
       }
 
       res.json({ message: "Sync complete", count: totalSynced });
     } catch (error) {
-      console.error("Sync Error:", error);
+      console.error("Sync Error Details:", error);
+      if (error instanceof Error) {
+        console.error("Sync Error Stack:", error.stack);
+      }
       res.status(500).json({ error: "Failed to sync comments." });
     }
   });
@@ -370,47 +550,58 @@ async function startServer() {
       if (!channel) throw new Error("No YouTube channel found for this account.");
 
       // 2. Persist Channel and Tokens to Firestore
-      // Check if channel already connected
-      const db = await getDb();
-      const channelsRef = db.collection("channels");
-      const existing = await channelsRef.where("externalId", "==", channel.id).get();
-
+      console.log(`OAuth: Beginning persistence for channel ${channel.id}...`);
+      const db = await getAdminDb();
+      
+      const channelRef = db.collection("channels").doc(channel.id!);
+      
       const channelData = {
         userId: userId as string,
         externalId: channel.id!,
         title: channel.snippet?.title || "Untitled Channel",
         thumbnail: channel.snippet?.thumbnails?.default?.url || "",
         subscriberCount: parseInt(channel.statistics?.subscriberCount || "0"),
-        connectedAt: admin.firestore.FieldValue.serverTimestamp(),
+        connectedAt: FieldValue.serverTimestamp(),
       };
 
-      if (!existing.empty) {
-        await channelsRef.doc(existing.docs[0].id).update(channelData);
-      } else {
-        await channelsRef.add(channelData);
+      try {
+        await channelRef.set(channelData, { merge: true });
+        console.log(`OAuth: Channel document ${channel.id} persisted.`);
+      } catch (err: any) {
+        console.error("Firestore Error (Write Channel):", err);
+        throw new Error(`Failed to write channel data to Firestore: ${err.message}`);
       }
 
       // Store tokens
-      const dbInstance = await getDb();
-      const tokensRef = dbInstance.collection("tokens");
-      const existingTokens = await tokensRef
-        .where("userId", "==", userId as string)
-        .where("externalId", "==", channel.id!)
-        .get();
-
-      const tokenData = {
+      console.log("OAuth: Persisting security tokens...");
+      const tokenDocId = `${userId}_${channel.id}`;
+      const tokenRef = db.collection("tokens").doc(tokenDocId);
+      
+      const tokenData: any = {
         userId: userId as string,
         externalId: channel.id!,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
-        expiryDate: tokens.expiry_date,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        accessToken: tokens.access_token || null,
+        expiryDate: tokens.expiry_date || null,
+        updatedAt: FieldValue.serverTimestamp(),
       };
 
-      if (!existingTokens.empty) {
-        await tokensRef.doc(existingTokens.docs[0].id).update(tokenData);
-      } else {
-        await tokensRef.add(tokenData);
+      // Only set refreshToken if we got a new one
+      if (tokens.refresh_token) {
+        tokenData.refreshToken = tokens.refresh_token;
+      }
+
+      try {
+        await tokenRef.set(tokenData, { merge: true });
+        console.log(`OAuth: Tokens document ${tokenDocId} persisted.`);
+        
+        // Initial Sync Trigger
+        console.log("OAuth: Triggering initial neural sync...");
+        syncCommentsForChannel(userId as string, channelData).catch(err => {
+          console.error("Background initial sync failed:", err);
+        });
+      } catch (err: any) {
+        console.error("Firestore Error (Write Tokens):", err);
+        throw new Error(`Failed to write security tokens to Firestore: ${err.message}`);
       }
 
       // 3. Return success page that signals the parent window

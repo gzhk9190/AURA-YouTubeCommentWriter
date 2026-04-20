@@ -38,6 +38,16 @@ export interface YouTubeChannel {
   connectedAt: string;
 }
 
+export interface YouTubeVideo {
+  id: string;
+  externalId: string;
+  channelId: string;
+  title: string;
+  thumbnail: string;
+  publishedAt: string;
+  commentCount: number;
+}
+
 export interface YouTubeComment {
   id: string;
   channelId: string;

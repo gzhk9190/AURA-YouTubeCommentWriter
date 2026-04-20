@@ -28,8 +28,9 @@ import {
   updateDoc,
   increment 
 } from "firebase/firestore";
-import { UserProfile, YouTubeChannel, YouTubeComment } from "./types";
+import { UserProfile, YouTubeChannel, YouTubeComment, YouTubeVideo } from "./types";
 import { motion, AnimatePresence } from "motion/react";
+import { Videos } from "./components/tabs/Videos";
 
 import { 
   CheckCircle,
@@ -50,6 +51,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [channels, setChannels] = useState<YouTubeChannel[]>([]);
+  const [videos, setVideos] = useState<YouTubeVideo[]>([]);
   const [comments, setComments] = useState<YouTubeComment[]>([]);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [isAuthReady, setIsAuthReady] = useState(false);
@@ -106,7 +108,8 @@ export default function App() {
             await setDoc(profileRef, newProfile);
           }
         } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, `profiles/${user.uid}`);
+          console.error("Profile Fetch Error:", error);
+          // Don't throw here, just log so we can still provide some level of service
         }
       }
       setIsAuthReady(true);
@@ -160,6 +163,13 @@ export default function App() {
       setChannels(docs);
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'channels'));
 
+    // Listen to Videos
+    const qVideos = query(collection(db, 'videos'), where('userId', '==', currentUser.uid));
+    const unsubVideos = onSnapshot(qVideos, (snapshot) => {
+      const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as YouTubeVideo));
+      setVideos(docs);
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'videos'));
+
     // Listen to Comment Logs
     const qComments = query(
       collection(db, 'comment_logs'), 
@@ -195,6 +205,7 @@ export default function App() {
     return () => {
       unsubProfile();
       unsubChannels();
+      unsubVideos();
       unsubComments();
     };
   }, [currentUser, isAuthReady]);
@@ -313,8 +324,10 @@ export default function App() {
     switch (activeTab) {
       case "dashboard":
         return <DashboardHome channels={channels} comments={comments} />;
+      case "videos":
+        return <Videos videos={videos} channels={channels} />;
       case "comments":
-        return <Comments initialComments={comments} onUpdateTokens={handleUpdateTokens} persona={userProfile.persona} />;
+        return <Comments initialComments={comments} channels={channels} onUpdateTokens={handleUpdateTokens} persona={userProfile.persona} />;
       case "blueprint":
         return <Blueprint />;
       case "channels":

@@ -60,6 +60,22 @@
       },
       "required": ["userId", "channelId", "status", "tokensUsed", "timestamp"]
     },
+    "YouTubeVideo": {
+      "title": "YouTube Video",
+      "description": "Cached video metadata for comment sync",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "externalId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "thumbnail": { "type": "string" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "channelId", "externalId", "title"]
+    },
     "OAuthToken": {
       "title": "OAuth Token",
       "description": "Secure storage for YouTube API refresh tokens",
@@ -87,6 +103,10 @@
     "/comment_logs/{logId}": {
       "schema": "CommentLog",
       "description": "History of AI comment generations"
+    },
+    "/videos/{videoId}": {
+      "schema": "YouTubeVideo",
+      "description": "Cached video metadata nodes"
     },
     "/tokens/{tokenId}": {
       "schema": "OAuthToken",

@@ -83,7 +83,7 @@ export function DashboardHome({ channels, comments }: DashboardHomeProps) {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
             <div className="h-[240px] relative">
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                 <PieChart>
                   <Pie
                     data={sentimentData.length > 0 ? sentimentData : [{ name: 'Empty', value: 1, color: '#1a1a1a' }]}

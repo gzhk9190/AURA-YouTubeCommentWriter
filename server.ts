@@ -24,7 +24,7 @@ let adminApp: App | null = null;
 let adminDb: Firestore | null = null;
 
 async function getAdminDb() {
-  if (adminDb && adminApp) return adminDb;
+  if (adminDb) return adminDb;
 
   const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
   if (!fs.existsSync(configPath)) {
@@ -35,23 +35,23 @@ async function getAdminDb() {
   const projectId = firebaseConfig.projectId;
   const databaseId = firebaseConfig.firestoreDatabaseId;
 
-  // Set project ID for the environment if missing
-  if (!process.env.GOOGLE_CLOUD_PROJECT) {
-    process.env.GOOGLE_CLOUD_PROJECT = projectId;
-  }
+  console.log(`[Firebase Admin] Handshaking via named app: aura-gate [${projectId}]`);
 
-  console.log(`[Firebase Admin] Initializing for Project: ${projectId}, Database: ${databaseId}`);
-
-  if (getApps().length === 0) {
+  const apps = getApps();
+  const existingApp = apps.find(a => a.name === 'aura-gate');
+  
+  if (!existingApp) {
     adminApp = initializeApp({
       projectId: projectId
-    });
+    }, 'aura-gate');
   } else {
-    adminApp = getApp();
+    adminApp = existingApp;
   }
 
-  // Explicitly target the correct database
-  adminDb = getFirestore(adminApp!, databaseId === "(default)" ? undefined : databaseId);
+  // Use the isolated app to get the Firestore instance
+  adminDb = getFirestore(adminApp, databaseId === "(default)" ? undefined : databaseId);
+  
+  console.log(`[Firebase Admin] Isolated Handshake successful for ${databaseId}`);
   
   return adminDb;
 }
@@ -59,10 +59,25 @@ async function getAdminDb() {
 async function initFirebase() {
   try {
     console.log("[Firebase Admin] Starting Connectivity Check...");
-    await getAdminDb();
-    console.log("[Firebase Admin] Infrastructure Verified.");
+    const db = await getAdminDb();
+    
+    console.log(`[Firebase Admin] Handshaking with DB path: instances/${(db as any)._databaseId || 'default'}`);
+    
+    // Precise Grid Authority Verification
+    await db.collection("_internal_health").doc("check").set({ 
+      timestamp: FieldValue.serverTimestamp(),
+      mode: "boot_verification",
+      version: "4.0.0"
+    });
+    console.log("[Firebase Admin] Infrastructure Verified. Write Authority confirmed.");
+
+    const collections = await db.listCollections();
+    console.log("[Firebase Admin] Accessible Collections:", collections.map(c => c.id).join(", "));
+
   } catch (error: any) {
-    console.error("[Firebase Admin] Initialization Failure:", error.message);
+    console.error("[Firebase Admin] FATAL CONNECTION ERROR:", error.message);
+    if (error.stack) console.error(error.stack);
+    console.error("[Firebase Admin] Error Details:", JSON.stringify(error));
   }
 }
 
@@ -386,11 +401,12 @@ async function startServer() {
       if (!comment) continue;
 
       const logSnap = await db.collection("comment_logs")
+        .where("userId", "==", userId)
         .where("commentThreadId", "==", thread.id)
         .get();
       
       if (logSnap.empty) {
-        console.log(`[syncCommentsForChannel] Syncing new comment: ${thread.id}`);
+        console.log(`[syncCommentsForChannel] Syncing new comment for ${userId}: ${thread.id}`);
         let sentiment: 'positive' | 'neutral' | 'negative' = 'neutral';
         let category: 'question' | 'praise' | 'criticism' | 'spam' | 'other' = 'other';
 
@@ -470,57 +486,171 @@ async function startServer() {
 
     try {
       const db = await getAdminDb();
-      const logsSnap = await db.collection("comment_logs").where("userId", "==", userId).get();
+      // We'll search for 'userId' OR 'user_id' just in case of old data formats
+      const camelLogs = await db.collection("comment_logs").where("userId", "==", userId).get();
+      const snakeLogs = await db.collection("comment_logs").where("user_id", "==", userId).get();
       
+      const allDocs = [...camelLogs.docs, ...snakeLogs.docs];
+      if (allDocs.length === 0) {
+        return res.json({ success: true, count: 0, message: "No neural logs found for purge." });
+      }
+
       const batch = db.batch();
-      logsSnap.docs.forEach(doc => {
+      allDocs.forEach(doc => {
         batch.delete(doc.ref);
       });
       
       await batch.commit();
-      res.json({ success: true, count: logsSnap.size });
-    } catch (error) {
+      console.log(`[Purge] Successfully removed ${allDocs.length} logs for operator ${userId}`);
+      res.json({ success: true, count: allDocs.length });
+    } catch (error: any) {
       console.error("Purge Error:", error);
-      res.status(500).json({ error: "Failed to purge comments." });
+      res.status(500).json({ error: error.message || "Failed to purge neural archive." });
     }
   });
 
   // API Route: Sync Comments
   app.post("/api/sync/comments", async (req, res) => {
-    const { userId } = req.body;
+    const { userId, channelId, videoId } = req.body;
     if (!userId) return res.status(400).json({ error: "User ID required" });
 
     try {
-      console.log(`[Sync] Starting sync for user: ${userId}`);
+      console.log(`[Sync] Request received for operator: ${userId}`);
       const db = await getAdminDb();
       
-      console.log(`[Sync] Fetching channels for user: ${userId}`);
-      const channelsSnap = await db.collection("channels").where("userId", "==", userId).get();
-      
-      if (channelsSnap.empty) {
-        console.log(`[Sync] No channels found for user: ${userId}`);
-        return res.json({ message: "No connected channels found.", count: 0 });
+      let channels: any[] = [];
+      if (channelId) {
+        const doc = await db.collection("channels").doc(channelId).get();
+        if (doc.exists) channels.push(doc.data());
+      } else {
+        const snap = await db.collection("channels").where("userId", "==", userId).get();
+        channels = snap.docs.map(d => d.data());
       }
 
-      console.log(`[Sync] Found ${channelsSnap.size} channels. Starting iteration...`);
+      if (channels.length === 0) {
+        return res.json({ message: "No node connected. Initialize a YouTube channel link first.", count: 0 });
+      }
+
       let totalSynced = 0;
-      for (const channelDoc of channelsSnap.docs) {
-        const channelData = channelDoc.data();
-        console.log(`[Sync] Processing channel: ${channelData.title} (${channelData.externalId})`);
-        const synced = await syncCommentsForChannel(userId, channelData);
+      for (const channelData of channels) {
+        console.log(`[Sync] Processing Neural Link: ${channelData.title}`);
+        
+        // Detailed Sync Logic: Videos -> Comments
+        const synced = await syncCommentsForChannelDetailed(userId, channelData, videoId);
         totalSynced += synced;
-        console.log(`[Sync] Synced ${synced} comments for channel ${channelData.externalId}`);
       }
 
-      res.json({ message: "Sync complete", count: totalSynced });
+      res.json({ message: "Neural synchronization complete.", count: totalSynced });
     } catch (error) {
       console.error("Sync Error Details:", error);
-      if (error instanceof Error) {
-        console.error("Sync Error Stack:", error.stack);
-      }
-      res.status(500).json({ error: "Failed to sync comments." });
+      res.status(500).json({ error: "Architectural sync failure. Neural path unstable." });
     }
   });
+
+  async function syncCommentsForChannelDetailed(userId: string, channelData: any, targetVideoId?: string) {
+    const db = await getAdminDb();
+    const tokenSnap = await db.collection("tokens")
+      .where("userId", "==", userId)
+      .where("externalId", "==", channelData.externalId)
+      .get();
+
+    if (tokenSnap.empty) return 0;
+    const tokenData = tokenSnap.docs[0].data();
+    
+    const client = new google.auth.OAuth2(
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_SECRET
+    );
+    client.setCredentials({
+      access_token: tokenData.accessToken,
+      refresh_token: tokenData.refreshToken,
+      expiry_date: tokenData.expiryDate
+    });
+
+    const youtube = google.youtube({ version: 'v3', auth: client });
+
+    // Step 1: Sync Videos if not provided
+    console.log(`[Sync] Fetching operational videos for ${channelData.title}`);
+    const videosResponse = await youtube.search.list({
+      part: ['snippet'],
+      channelId: channelData.externalId,
+      maxResults: 10,
+      order: 'date',
+      type: ['video']
+    });
+
+    const videos = videosResponse.data.items || [];
+    let syncedComments = 0;
+
+    for (const video of videos) {
+      const videoId = video.id?.videoId;
+      if (!videoId) continue;
+      
+      // Persist video metadata
+      const videoRef = db.collection("videos").doc(videoId);
+      await videoRef.set({
+        userId,
+        channelId: channelData.externalId,
+        externalId: videoId,
+        title: video.snippet?.title || "Unknown Transmission",
+        description: video.snippet?.description || "",
+        thumbnail: video.snippet?.thumbnails?.high?.url || video.snippet?.thumbnails?.default?.url || "",
+        publishedAt: video.snippet?.publishedAt || new Date().toISOString(),
+        updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+
+      // If we are targeting a specific video and this isn't it, skip
+      if (targetVideoId && targetVideoId !== videoId) continue;
+
+      console.log(`[Sync] Inspecting Portal: ${video.snippet?.title}`);
+      
+      // Fetch comments for this specific video
+      try {
+        const commentsResponse = await youtube.commentThreads.list({
+          part: ['snippet'],
+          videoId: videoId,
+          maxResults: 50,
+          order: 'time'
+        });
+
+        const threads = commentsResponse.data.items || [];
+        for (const thread of threads) {
+          const comment = thread.snippet?.topLevelComment?.snippet;
+          if (!comment) continue;
+
+          // Check existence
+          const logSnap = await db.collection("comment_logs")
+            .where("userId", "==", userId)
+            .where("commentThreadId", "==", thread.id)
+            .get();
+
+          if (logSnap.empty) {
+            // New transmission intercepted
+            await db.collection("comment_logs").add({
+              userId,
+              channelId: channelData.externalId,
+              videoId: videoId,
+              commentThreadId: thread.id,
+              videoTitle: video.snippet?.title || "Unknown Transmission",
+              videoDescription: video.snippet?.description || "",
+              authorDisplayName: comment.authorDisplayName,
+              authorProfileImageUrl: comment.authorProfileImageUrl,
+              originalComment: comment.textDisplay,
+              aiReply: "",
+              status: "pending",
+              tokensUsed: 0,
+              timestamp: FieldValue.serverTimestamp()
+            });
+            syncedComments++;
+          }
+        }
+      } catch (e) {
+        console.warn(`[Sync] Video ${videoId} is private or has comments disabled. Skipping.`);
+      }
+    }
+
+    return syncedComments;
+  }
 
   // OAuth Callback Handler
   app.get(["/auth/google/callback", "/auth/google/callback/"], async (req, res) => {

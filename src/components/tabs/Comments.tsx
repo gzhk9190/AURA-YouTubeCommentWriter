@@ -5,8 +5,9 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { YouTubeComment } from "../../types";
+import { YouTubeComment, YouTubeChannel } from "../../types";
 import { auth, db } from "../../lib/firebase";
+import { GoogleGenAI } from "@google/genai";
 import { 
   collection, 
   addDoc, 
@@ -19,6 +20,7 @@ import { Sparkles, Send, CheckCircle2, RotateCcw, Zap, Edit2, XCircle, Save, Tra
 
 interface CommentsProps {
   initialComments: YouTubeComment[];
+  channels: YouTubeChannel[];
   onUpdateTokens: (consumed: number) => void;
   persona?: {
     tone: string;
@@ -27,22 +29,29 @@ interface CommentsProps {
   };
 }
 
-export function Comments({ initialComments: comments, onUpdateTokens, persona }: CommentsProps) {
+export function Comments({ initialComments: comments, channels, onUpdateTokens, persona }: CommentsProps) {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [purging, setPurging] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [tempReply, setTempReply] = useState("");
 
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+
   const handlePurge = async () => {
     if (!auth.currentUser || !window.confirm("This will permanently remove all intercepted comments. Continue?")) return;
     setPurging(true);
     try {
-      await fetch('/api/comments/purge', {
+      const response = await fetch('/api/comments/purge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: auth.currentUser.uid })
       });
+      if (response.ok) {
+        alert("Neural archive successfully purged.");
+      } else {
+        throw new Error("Grid purge failed.");
+      }
     } catch (error) {
       console.error('Failed to purge:', error);
     } finally {
@@ -74,22 +83,37 @@ export function Comments({ initialComments: comments, onUpdateTokens, persona }:
     setLoadingId(comment.id);
     
     try {
-      const response = await fetch('/api/generate/reply', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          commentText: comment.textDisplay,
-          authorName: comment.authorDisplayName,
-          videoTitle: comment.videoTitle,
-          videoDescription: comment.videoDescription,
-          videoTranscript: comment.videoTranscript,
-          persona: persona
-        })
+      const systemInstruction = `
+        You are AUTH, an advanced YouTube Relationship Assistant.
+        Your goal is to write a human-like, contextual, and witty reply to a YouTube comment.
+        
+        IDENTITY:
+        - TONE: ${persona?.tone || "Witty, Supportive, Strategic"}
+        - CUSTOM: ${persona?.customInstructions || "None"}
+        - SIGNATURE: ${persona?.signature || ""}
+        
+        GUIDELINES:
+        - Be concise but engaging.
+        - Sound like a real person.
+        - Return ONLY the reply text.
+      `;
+
+      const prompt = `
+        CONTEXT:
+        - Video: "${comment.videoTitle}"
+        - Author: "${comment.authorDisplayName}"
+        - Comment: "${comment.textDisplay}"
+      `;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: prompt,
+        config: {
+          systemInstruction: systemInstruction,
+        }
       });
 
-      if (!response.ok) throw new Error('Generation failed');
-      const data = await response.json();
-      const reply = data.reply;
+      const reply = response.text || "I'm sorry, I couldn't generate a reply right now.";
       
       const logRef = doc(db, 'comment_logs', comment.id);
       await updateDoc(logRef, {
@@ -191,10 +215,15 @@ export function Comments({ initialComments: comments, onUpdateTokens, persona }:
       </div>
 
       <div className="space-y-6">
-        {comments.length === 0 && (
+        {channels.length === 0 ? (
+          <div className="py-32 text-center border-2 border-dashed border-white/5 bg-white/[0.01] rounded-[40px] text-gray-500">
+            <p className="text-lg font-bold mb-1">Grid Unlinked</p>
+            <p className="text-xs font-mono uppercase tracking-[0.2em] opacity-40">Connect at least one YouTube channel node to enable transmissions.</p>
+          </div>
+        ) : comments.length === 0 ? (
           <div className="py-32 text-center border-2 border-dashed border-white/5 bg-white/[0.01] rounded-[40px] text-gray-500">
             <p className="text-lg font-bold mb-1">Waiting for transmission...</p>
-            <p className="text-xs font-mono uppercase tracking-[0.2em] opacity-40">Zero channels linked or sync required</p>
+            <p className="text-xs font-mono uppercase tracking-[0.2em] opacity-40">Zero intercepts recorded. Trigger an Inbound Sync or Portal manual import.</p>
             <button 
               onClick={handleSync}
               className="mt-6 px-6 py-3 bg-brand-gradient text-white text-[10px] font-black uppercase tracking-widest rounded-xl"
@@ -202,7 +231,7 @@ export function Comments({ initialComments: comments, onUpdateTokens, persona }:
               Initial Neural Sync
             </button>
           </div>
-        )}
+        ) : null}
         {comments.map((comment) => (
           <div key={comment.id} className="p-8 bg-card-dark border border-white/5 rounded-[32px] shadow-2xl hover:border-brand-purple/20 transition-all group">
             <div className="flex items-start justify-between">

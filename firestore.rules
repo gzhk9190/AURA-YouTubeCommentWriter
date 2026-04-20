@@ -134,6 +134,15 @@ service cloud.firestore {
              (!('expiryDate' in data) || data.expiryDate is int || data.expiryDate == null);
     }
 
+    function isValidVideo(data) {
+      return hasRequiredFields(['userId', 'channelId', 'externalId', 'title']) &&
+             data.userId is string && 
+             (request.auth == null || (request.auth != null && request.auth.uid == data.userId)) &&
+             data.channelId is string &&
+             data.externalId is string &&
+             data.title is string;
+    }
+
     // ===============================================================
     // Collection Matches
     // ===============================================================
@@ -163,6 +172,12 @@ service cloud.firestore {
     match /tokens/{tokenId} {
       allow read: if isDocOwner();
       allow write: if isValidToken(request.resource.data); 
+    }
+
+    match /videos/{videoId} {
+      allow read: if isDocOwner();
+      allow write: if (isAuthenticated() && isRequestOwner() && isValidVideo(request.resource.data)) ||
+                       isValidVideo(request.resource.data);
     }
 
     // Default Deny

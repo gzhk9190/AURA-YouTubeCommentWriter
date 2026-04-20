@@ -80,6 +80,100 @@ export function LandingPage() {
           </motion.div>
         </div>
 
+        {/* Bento Grid Features */}
+        <div id="features" className="max-w-7xl mx-auto px-8 py-24 border-t border-white/5">
+          <div className="text-center mb-16">
+            <h2 className="text-3xl md:text-5xl font-bold tracking-tight mb-4 text-gradient">Master Your Direct Reality.</h2>
+            <p className="text-gray-400 font-light max-w-xl mx-auto">Neural tools designed for creators who value depth and efficiency over robotic automation.</p>
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 auto-rows-[240px]">
+            <div className="md:col-span-8 bg-card-dark rounded-[32px] border border-white/5 p-8 flex flex-col justify-end group hover:border-brand-purple/20 transition-all">
+              <div className="mb-auto">
+                <Zap className="text-brand-purple mb-4" size={32} />
+              </div>
+              <h3 className="text-2xl font-bold mb-2">Neural Persona Mapping</h3>
+              <p className="text-sm text-gray-400 leading-relaxed max-w-md">Our AI doesn't just reply — it inherits your specific sarcasm, empathy, and tone. It's your digital twin in the comment section.</p>
+            </div>
+            
+            <div className="md:col-span-4 bg-brand-gradient rounded-[32px] p-8 flex flex-col justify-between">
+              <Globe className="text-white" size={32} />
+              <div>
+                <h3 className="text-2xl font-bold mb-2">Global Scale</h3>
+                <p className="text-sm text-white/80">Manage 10+ channels from a single neural interface. Synchronization at the speed of thought.</p>
+              </div>
+            </div>
+
+            <div className="md:col-span-4 bg-card-dark rounded-[32px] border border-white/5 p-8 flex flex-col justify-between hover:border-brand-pink/20 transition-all">
+              <div className="w-12 h-12 bg-brand-pink/10 rounded-2xl flex items-center justify-center text-brand-pink mb-4">
+                <Shield size={24} />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold mb-1">Vault Security</h3>
+                <p className="text-xs text-gray-500">Enterprise-grade OAuth 2.0. Your access remains strictly yours.</p>
+              </div>
+            </div>
+
+            <div className="md:col-span-8 bg-card-dark rounded-[32px] border border-white/5 p-8 flex items-center space-x-10 hover:border-brand-purple/20 transition-all">
+              <div className="flex-1">
+                <h3 className="text-2xl font-bold mb-2">In-Browser Synthesis</h3>
+                <p className="text-sm text-gray-400">Low-latency generation directly in your dashboard. Inspect, approve, and deploy with one click.</p>
+              </div>
+              <div className="hidden md:block w-48 h-32 bg-bg-dark rounded-2xl border border-white/5 overflow-hidden">
+                <div className="w-full h-2 bg-white/5 mb-2" />
+                <div className="space-y-1 p-3">
+                  <div className="w-1/2 h-1 bg-brand-purple/40 rounded-full" />
+                  <div className="w-3/4 h-1 bg-white/10 rounded-full" />
+                  <div className="w-2/3 h-1 bg-white/10 rounded-full" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Workflow Section */}
+        <div className="py-24 bg-white text-black">
+          <div className="max-w-7xl mx-auto px-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-20 items-center">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-[0.2em] mb-4 block">How AURA Works</span>
+                <h2 className="text-4xl md:text-6xl font-bold tracking-tighter leading-[0.95] mb-8">Synchronize. <br />Synthesize. <br />Deploy.</h2>
+                <div className="space-y-8">
+                  <div className="flex items-start space-x-4">
+                    <div className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center font-bold text-sm shrink-0">1</div>
+                    <div>
+                      <h4 className="font-bold mb-1">Connect Channels</h4>
+                      <p className="text-sm text-gray-600">Securely link your YouTube nodes via encrypted OAuth handshake.</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start space-x-4">
+                    <div className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center font-bold text-sm shrink-0">2</div>
+                    <div>
+                      <h4 className="font-bold mb-1">Fetch Transmissions</h4>
+                      <p className="text-sm text-gray-600">Our engine indexes your latest videos and pulls incoming engagement streams.</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start space-x-4">
+                    <div className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center font-bold text-sm shrink-0">3</div>
+                    <div>
+                      <h4 className="font-bold mb-1">AI Amplification</h4>
+                      <p className="text-sm text-gray-600">Review AI-generated replies, customize them, and blast them back to YouTube.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="relative group">
+                <div className="absolute -inset-4 bg-brand-gradient opacity-10 blur-3xl group-hover:opacity-20 transition-opacity" />
+                <div className="relative bg-white rounded-[40px] border-8 border-gray-100 overflow-hidden shadow-2xl skew-y-3 hover:skew-y-0 transition-transform duration-700">
+                   <div className="aspect-video bg-gray-50 flex items-center justify-center">
+                      <Play className="text-brand-purple fill-brand-purple" size={64} />
+                   </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Pricing Cards */}
         <div id="pricing" className="max-w-7xl mx-auto px-8 py-24">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
